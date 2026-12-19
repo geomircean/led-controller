@@ -25,9 +25,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,12 +61,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ledcontroller.LightsController
+import dev.ledcontroller.R
 import dev.ledcontroller.data.SavedLight
 import dev.ledcontroller.protocol.ColorOrder
 import dev.ledcontroller.protocol.EffectStyle
@@ -93,8 +99,11 @@ fun LightScreen(controller: LightsController, address: String, onBack: () -> Uni
         LaunchedEffect(Unit) { onBack() }
         return
     }
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    // Open on the tab the light is set from.
+    var tab by rememberSaveable { mutableIntStateOf(if (light.state.effectId != null) 1 else 0) }
+    var menuOpen by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf(false) }
+    var wiring by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     val target = listOf(address)
 
@@ -111,8 +120,26 @@ fun LightScreen(controller: LightsController, address: String, onBack: () -> Uni
                     }
                 },
                 actions = {
-                    IconButton(onClick = { renaming = true }) { Icon(Icons.Default.Edit, "Rename") }
-                    IconButton(onClick = { deleting = true }) { Icon(Icons.Default.Delete, "Remove light") }
+                    Box {
+                        IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.Settings, "Light settings") }
+                        DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                            DropdownMenuItem(text = { Text("Rename") }, onClick = {
+                                menuOpen = false
+                                renaming = true
+                            })
+                            // Only for lights that let us set it.
+                            if (driver.colorOrder(ColorOrder.RGB) != null) {
+                                DropdownMenuItem(text = { Text("Wire order") }, onClick = {
+                                    menuOpen = false
+                                    wiring = true
+                                })
+                            }
+                            DropdownMenuItem(text = { Text("Remove light") }, onClick = {
+                                menuOpen = false
+                                deleting = true
+                            })
+                        }
+                    }
                     Switch(
                         checked = light.state.power,
                         onCheckedChange = { controller.setPower(target, it) },
@@ -123,6 +150,7 @@ fun LightScreen(controller: LightsController, address: String, onBack: () -> Uni
         },
     ) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
+            CurrentSetting(light, driver)
             TabRow(selectedTabIndex = tab, containerColor = MaterialTheme.colorScheme.background) {
                 Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Color") })
                 Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Effects") })
@@ -146,6 +174,13 @@ fun LightScreen(controller: LightsController, address: String, onBack: () -> Uni
             },
         )
     }
+    if (wiring) {
+        WireOrderDialog(
+            selected = light.colorOrder,
+            onPick = { controller.setColorOrder(address, it) },
+            onDismiss = { wiring = false },
+        )
+    }
     if (deleting) {
         AlertDialog(
             onDismissRequest = { deleting = false },
@@ -165,6 +200,31 @@ fun LightScreen(controller: LightsController, address: String, onBack: () -> Uni
             },
             dismissButton = { TextButton(onClick = { deleting = false }) { Text("Cancel") } },
         )
+    }
+}
+
+/** What the light is set to: a color or an effect. The lights can't report it, so this is what we last sent. */
+@Composable
+private fun CurrentSetting(light: SavedLight, driver: LightDriver) {
+    val state = light.state
+    val style = driver.catalog.styleOf(state.effectId)
+    val paused = if (state.paused) " (paused)" else ""
+    val text = when {
+        !state.modeKnown -> "Not set from this app yet"
+        style != null -> {
+            val colors = style.palette.label.takeIf { driver.catalog.palettes(style.motion, style.direction).size > 1 }
+            "Effect: " + listOfNotNull(style.motion, style.direction?.label, colors).joinToString(" · ") + paused
+        }
+        state.effectId != null -> "Effect$paused"
+        else -> PRESETS.firstOrNull { it.second == state.color }?.let { "Color: ${it.first}" } ?: "Custom color"
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (state.modeKnown) LightSwatch(state.copy(power = true), size = 20.dp)
+        Text(text, style = MaterialTheme.typography.bodyMedium)
     }
 }
 
@@ -202,25 +262,27 @@ private fun ColorTab(light: SavedLight, driver: LightDriver, controller: LightsC
             onValueChange = { controller.setBrightness(target, it) },
             range = 1..100,
         )
-        if (driver.colorOrder(ColorOrder.RGB) != null) {
-            Section("Wire order") {
-                Text(
-                    "If colors come out wrong, try these. Each one goes dark, then shows red, green, blue, and stays blue. Keep the one where you see exactly that. The light remembers it.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+    }
+}
+
+/** Set once per strip, so it lives in the settings menu. Each tap tries an order right away. */
+@Composable
+private fun WireOrderDialog(selected: ColorOrder?, onPick: (ColorOrder) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Wire order") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("If colors come out wrong, try these. Each one goes dark, then shows red, green, blue, and stays blue. Keep the one where you see exactly that. The light remembers it.")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ColorOrder.entries.forEach { order ->
-                        FilterChip(
-                            selected = light.colorOrder == order,
-                            onClick = { controller.setColorOrder(light.address, order) },
-                            label = { Text(order.name) },
-                        )
+                        FilterChip(selected = selected == order, onClick = { onPick(order) }, label = { Text(order.name) })
                     }
                 }
             }
-        }
-    }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
+    )
 }
 
 /**
@@ -250,6 +312,10 @@ private fun EffectsTab(light: SavedLight, driver: LightDriver, controller: Light
                 onValueChange = { controller.setBrightness(target, it) },
                 range = 1..100,
             )
+        }
+
+        if (driver.pauseConfirmed && light.state.effectId != null) {
+            PauseButton(light.state.paused) { controller.setPaused(light.address, it) }
         }
 
         Section("Motion") {
@@ -303,14 +369,23 @@ private fun EffectsTab(light: SavedLight, driver: LightDriver, controller: Light
                 }
             }
         }
+    }
+}
 
-        // The light's own name for it, for matching against the old apps.
-        val effect = driver.effects.first { it.id == current.effectId }
-        Text(
-            "${effect.name} · %02X".format(effect.id),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+/** Always offers the opposite of what the light is doing now. */
+@Composable
+private fun PauseButton(paused: Boolean, onChange: (Boolean) -> Unit) {
+    FilledTonalButton(
+        onClick = { onChange(!paused) },
+        contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        val icon = Modifier.size(ButtonDefaults.IconSize)
+        // The text next to it says the same, so the icon needs no description.
+        if (paused) Icon(Icons.Default.PlayArrow, null, icon)
+        else Icon(painterResource(R.drawable.ic_pause), null, icon)
+        Spacer(Modifier.size(ButtonDefaults.IconSpacing))
+        Text(if (paused) "Resume" else "Pause")
     }
 }
 

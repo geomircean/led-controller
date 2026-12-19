@@ -12,14 +12,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -36,9 +34,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.ledcontroller.LightsController
+import dev.ledcontroller.R
 import dev.ledcontroller.ble.LightConnection
 import dev.ledcontroller.data.SavedLight
 
@@ -61,7 +61,7 @@ fun HomeScreen(
                 title = { Text("Lights") },
                 actions = {
                     IconButton(onClick = onOpenSchedules) { Icon(Icons.Default.DateRange, "Schedules") }
-                    IconButton(onClick = onOpenDebug) { Icon(Icons.Default.Build, "Debug console") }
+                    IconButton(onClick = onOpenDebug) { Icon(painterResource(R.drawable.ic_bug), "Debug console") }
                     IconButton(onClick = onAddLight) { Icon(Icons.Default.Add, "Add a light") }
                 },
             )
@@ -92,7 +92,6 @@ fun HomeScreen(
                     AllLightsCard(
                         lights = lights,
                         onPower = { on -> controller.setPower(lights.map { it.address }, on) },
-                        onBrightness = { b -> controller.setBrightness(lights.map { it.address }, b) },
                     )
                 }
                 items(lights, key = { it.address }) { light ->
@@ -109,31 +108,22 @@ fun HomeScreen(
 }
 
 @Composable
-private fun AllLightsCard(lights: List<SavedLight>, onPower: (Boolean) -> Unit, onBrightness: (Int) -> Unit) {
+private fun AllLightsCard(lights: List<SavedLight>, onPower: (Boolean) -> Unit) {
     val onCount = lights.count { it.state.power }
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("All lights", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "$onCount of ${lights.size} on",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(checked = onCount > 0, onCheckedChange = onPower)
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("All lights", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "$onCount of ${lights.size} on",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            Spacer(Modifier.height(8.dp))
-            LabeledSlider(
-                label = "Brightness",
-                value = lights.maxOf { it.state.brightness },
-                onValueChange = onBrightness,
-                range = 1..100,
-            )
+            Switch(checked = onCount > 0, onCheckedChange = onPower)
         }
     }
 }

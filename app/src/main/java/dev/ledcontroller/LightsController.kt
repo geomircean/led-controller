@@ -221,6 +221,15 @@ class LightsController(private val context: Context) {
         schedulesChanged()
     }
 
+    /** Undoes a delete. The position matters: earlier schedules get a light's slots first. */
+    fun restoreSchedule(schedule: Schedule, index: Int) {
+        _schedules.update { list ->
+            if (list.any { it.id == schedule.id }) list
+            else list.toMutableList().apply { add(index.coerceIn(0, size), schedule) }
+        }
+        schedulesChanged()
+    }
+
     fun setScheduleEnabled(id: String, enabled: Boolean) {
         _schedules.update { list -> list.map { if (it.id == id) it.copy(enabled = enabled) else it } }
         schedulesChanged()
@@ -237,7 +246,9 @@ class LightsController(private val context: Context) {
 
     /**
      * Writes the light's timers if they differ from what it last confirmed.
-     * Runs again every time the light connects, so offline lights catch up.
+     * Runs again every time the light connects, so offline lights catch up, and
+     * after every upload, so a failed one is retried while the link stays up and
+     * an edit made meanwhile isn't missed.
      * Lights no schedule ever targeted are left alone, so timers set in the
      * official app survive until the user makes a schedule here. A light that
      * was deleted while still holding our timers keeps its synced record, so
@@ -254,6 +265,10 @@ class LightsController(private val context: Context) {
         val result = synchronized(timerUploads) {
             val running = timerUploads[light.address]
             if (running != null && running.first == plan.key && running.second.isActive) return
+            // Until this upload is confirmed the light may hold any mix of old and
+            // new timers, so the old record no longer counts.
+            _syncedTimers.update { it + (light.address to TIMERS_UNCONFIRMED) }
+            scheduleStore.saveSynced(_syncedTimers.value)
             connection.sendBatch("timers", driver.timers(plan.timers, LocalDateTime.now()), driver.timerGapMs)
                 .also { timerUploads[light.address] = plan.key to it }
         }
@@ -266,8 +281,10 @@ class LightsController(private val context: Context) {
                 scheduleStore.saveSyncedAt(syncedAt.value)
                 log.info(light.address, "Timers saved")
             } else {
-                log.info(light.address, "Timer upload interrupted. It will retry on the next connection")
+                log.info(light.address, "Timer upload interrupted. Retrying soon, or when the light reconnects")
+                delay(TIMER_RETRY_MS)
             }
+            _lights.value.firstOrNull { it.address == light.address }?.let { syncTimers(it) }
         }
     }
 
@@ -301,8 +318,10 @@ class LightsController(private val context: Context) {
         persistSoon()
     }
 
-    fun setColor(addresses: Collection<String>, rgb: Rgb) =
-        command(addresses, "mode", { it.copy(color = rgb, effectId = null) }) { it.color(rgb) }
+    fun setColor(addresses: Collection<String>, rgb: Rgb) {
+        resumeIfPaused(addresses)
+        command(addresses, "mode", { it.copy(color = rgb, effectId = null, modeKnown = true) }) { it.color(rgb) }
+    }
 
     fun setBrightness(addresses: Collection<String>, percent: Int) =
         command(addresses, "brightness", { it.copy(brightness = percent) }) { it.brightness(percent) }
@@ -311,8 +330,25 @@ class LightsController(private val context: Context) {
         command(addresses, "speed", { it.copy(speed = percent) }) { it.speed(percent) }
 
     /** Effects are per light family, so this targets one light. */
-    fun setEffect(address: String, effectId: Int) =
-        command(listOf(address), "mode", { it.copy(effectId = effectId) }) { it.effect(effectId) }
+    fun setEffect(address: String, effectId: Int) {
+        resumeIfPaused(listOf(address))
+        command(listOf(address), "mode", { it.copy(effectId = effectId, modeKnown = true) }) { it.effect(effectId) }
+    }
+
+    /** Freezes the running effect, or lets it run on. Does nothing for lights that can't. */
+    fun setPaused(address: String, paused: Boolean) {
+        val light = _lights.value.firstOrNull { it.address == address } ?: return
+        val frame = light.driver?.pause(paused) ?: return
+        connectionFor(light)?.send("pause", frame)
+        _lights.update { list ->
+            list.map { if (it.address == address) it.copy(state = it.state.copy(paused = paused)) else it }
+        }
+        persistSoon()
+    }
+
+    /** Goes out before a new color or effect, so that one isn't frozen too. */
+    private fun resumeIfPaused(addresses: Collection<String>) =
+        _lights.value.filter { it.address in addresses && it.state.paused }.forEach { setPaused(it.address, false) }
 
     /**
      * Tells the light how its strip is wired, then goes dark and shows red, green
@@ -327,6 +363,7 @@ class LightsController(private val context: Context) {
         val orderFrame = driver.colorOrder(order) ?: return
         // Dark first: the light re-colors whatever it shows the moment the order
         // changes, which looked like an extra test color.
+        resumeIfPaused(listOf(address))
         val frames = listOf(driver.color(Rgb(0, 0, 0)), orderFrame) + TEST_COLORS.map(driver::color)
         // "mode" key: a color or effect picked meanwhile replaces this test if it
         // hasn't started yet.
@@ -334,7 +371,10 @@ class LightsController(private val context: Context) {
         _lights.update { list ->
             list.map {
                 if (it.address != address) it
-                else it.copy(colorOrder = order, state = it.state.copy(color = TEST_COLORS.last(), effectId = null))
+                else it.copy(
+                    colorOrder = order,
+                    state = it.state.copy(color = TEST_COLORS.last(), effectId = null, modeKnown = true),
+                )
             }
         }
         persistSoon()
@@ -405,6 +445,12 @@ private const val COLOR_TEST_GAP_MS = 1500L
 
 /** How long deleting a light keeps trying to reach it to clear its timers. */
 private const val CLEAR_ON_REMOVE_TIMEOUT_MS = 30_000L
+
+/** Stands in for a [TimerPlan.key] while an upload is unconfirmed. Never equals a real key. */
+private const val TIMERS_UNCONFIRMED = "?"
+
+/** Wait before retrying a timer upload that failed while the light stayed connected. */
+private const val TIMER_RETRY_MS = 3_000L
 
 /** How often the app checks whether a light's own timers changed its power. */
 private const val TIMER_WATCH_MS = 20_000L

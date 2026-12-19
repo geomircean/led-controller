@@ -51,6 +51,11 @@ class MelkSymphonyDriverTest {
         assertEquals("7E 07 81 03 02 01 FF 00 EF", hex(d.colorOrder(ColorOrder.BGR)))
     }
 
+    @Test fun `pause is 01 and resume 00, as seen on MELK-OA10`() {
+        assertEquals("7E 07 80 01 FF FF FF 00 EF", Hex.format(MelkSymphonyDriver.pause(true)))
+        assertEquals("7E 07 80 00 FF FF FF 00 EF", Hex.format(MelkSymphonyDriver.pause(false)))
+    }
+
     @Test fun `clock sync counts Sunday as 0`() {
         assertEquals("7E 06 83 15 05 09 00 00 EF", hex(d.clockSync(SUNDAY_EVENING)))
         assertEquals("7E 06 83 07 1E 00 01 00 EF", hex(d.clockSync(MONDAY_MORNING)))
@@ -95,6 +100,13 @@ class LedDmxDriverTest {
 
     @Test fun `speed is 0 to 100`() {
         assertEquals("7B FF 02 4B FF 00 FF FF BF", hex(d.speed(75)))
+    }
+
+    @Test fun `pause sends 01 and resume 00, as seen on -03`() {
+        listOf(LedDmxDriver, LedDmx03Driver).forEach { driver ->
+            assertEquals("7B FF 06 01 FF FF FF FF BF", Hex.format(driver.pause(true)!!))
+            assertEquals("7B FF 06 00 FF FF FF FF BF", Hex.format(driver.pause(false)!!))
+        }
     }
 
     @Test fun `handshake packs weekday and hour into one byte with Monday as 1`() {
@@ -154,6 +166,10 @@ class DriversTest {
         assertNull(Drivers.forAdvertisedName("LEDDMX-02-1234"))
         assertNull(Drivers.forAdvertisedName("ELK-BLEDOM"))
         assertNull(Drivers.forAdvertisedName(null))
+    }
+
+    @Test fun `pause is confirmed on Lotus and LEDDMX-03, not -01`() {
+        assertEquals(listOf(MelkSymphonyDriver, LedDmx03Driver), Drivers.all.filter { it.pauseConfirmed })
     }
 
     @Test fun `ids round-trip`() {

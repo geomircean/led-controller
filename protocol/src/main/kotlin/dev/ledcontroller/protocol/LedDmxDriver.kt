@@ -50,6 +50,13 @@ object LedDmxDriver : LightDriver {
         return frame(0x7B, 0xFF, 0x03, effectId, 0xFF, 0xFF, 0xFF, 0xFF, 0xBF)
     }
 
+    /**
+     * LED LAMP's play/stop button (`pauseSPI`): `01` stops, `00` runs, as seen on
+     * `LEDDMX-03-BFA8` on 2026-12-19. Untested on -01.
+     */
+    override fun pause(paused: Boolean) =
+        frame(0x7B, 0xFF, 0x06, if (paused) 0x01 else 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xBF)
+
     override val timerCapacity = TimerCapacity(maxOn = 16, maxOff = 16, maxTotal = 16)
     override val timerGapMs = 300L
 

@@ -49,6 +49,16 @@ object MelkSymphonyDriver : LightDriver {
     }
 
     /**
+     * The app names command `80` STOP_PLAY but never sends it, so this layout is
+     * its mic on/off frame's. `01` froze the effect and `00` ran it on, on
+     * MELK-OA10 and MELK-OA0000C, 2026-12-19.
+     */
+    override fun pause(paused: Boolean) =
+        frame(0x7E, 0x07, 0x80, if (paused) 0x01 else 0x00, 0xFF, 0xFF, 0xFF, 0x00, 0xEF)
+
+    override val pauseConfirmed get() = true
+
+    /**
      * `7E 07 81 a b c FF 00 EF`, the app's "line sequence" (BPD `lineOrder`, command
      * SEQ = 0x81). Byte k names the color that wire k gets, and each frame sets
      * the order outright. Verified on MELK-OA10 with all six orders; that light

@@ -3,6 +3,7 @@
 package dev.ledcontroller.ui
 
 import android.text.format.DateFormat
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,9 +28,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -38,16 +39,26 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,6 +77,7 @@ import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 private val WEEK = listOf(
     DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY,
@@ -100,8 +112,23 @@ fun SchedulesScreen(controller: LightsController, onBack: () -> Unit, onEdit: (S
     val schedules by controller.schedules.collectAsStateWithLifecycle()
     val lights by controller.lights.collectAsStateWithLifecycle()
     val synced by controller.syncedTimers.collectAsStateWithLifecycle()
+    val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    fun deleteWithUndo(id: String) {
+        val index = controller.schedules.value.indexOfFirst { it.id == id }
+        if (index < 0) return // One swipe can report twice.
+        val deleted = controller.schedules.value[index]
+        controller.deleteSchedule(id)
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            val result = snackbar.showSnackbar("Schedule deleted", actionLabel = "Undo", duration = SnackbarDuration.Long)
+            if (result == SnackbarResult.ActionPerformed) controller.restoreSchedule(deleted, index)
+        }
+    }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = { Text("Schedules") },
@@ -141,13 +168,19 @@ fun SchedulesScreen(controller: LightsController, onBack: () -> Unit, onEdit: (S
                 }
             }
             items(schedules, key = { it.id }) { schedule ->
-                ScheduleCard(
-                    schedule = schedule,
-                    lights = lights,
-                    status = { address -> targetStatus(controller, schedules, synced, schedule, address) },
-                    onClick = { onEdit(schedule.id) },
-                    onEnabled = { controller.setScheduleEnabled(schedule.id, it) },
-                )
+                SwipeToDelete(
+                    onDelete = { deleteWithUndo(schedule.id) },
+                    // It's already swiped away, so only the other cards need to move.
+                    modifier = Modifier.animateItem(fadeOutSpec = null),
+                ) {
+                    ScheduleCard(
+                        schedule = schedule,
+                        lights = lights,
+                        status = { address -> targetStatus(controller, schedules, synced, schedule, address) },
+                        onClick = { onEdit(schedule.id) },
+                        onEnabled = { controller.setScheduleEnabled(schedule.id, it) },
+                    )
+                }
             }
             if (schedules.isNotEmpty()) {
                 item {
@@ -161,6 +194,38 @@ fun SchedulesScreen(controller: LightsController, onBack: () -> Unit, onEdit: (S
             }
         }
     }
+}
+
+/** Swipe left past 40% to delete. Only left, because a right swipe from the edge is Android's back. */
+@Composable
+private fun SwipeToDelete(onDelete: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val state = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            if (value == SwipeToDismissBoxValue.EndToStart) onDelete()
+            // Never stay swiped: this state is kept per schedule, so after an
+            // undo the card would come back off screen.
+            value == SwipeToDismissBoxValue.Settled
+        },
+        positionalThreshold = { width -> width * 0.4f },
+    )
+    SwipeToDismissBox(
+        state = state,
+        enableDismissFromStartToEnd = false,
+        modifier = modifier,
+        backgroundContent = {
+            if (state.dismissDirection == SwipeToDismissBoxValue.EndToStart) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(MaterialTheme.colorScheme.errorContainer, CardDefaults.shape)
+                        .padding(horizontal = 24.dp),
+                    contentAlignment = Alignment.CenterEnd,
+                ) {
+                    Icon(Icons.Default.Delete, "Delete schedule", tint = MaterialTheme.colorScheme.onErrorContainer)
+                }
+            }
+        },
+    ) { content() }
 }
 
 private enum class TargetStatus { SAVED, WAITING, DOES_NOT_FIT }
@@ -238,6 +303,13 @@ private fun ScheduleCard(
 
 // --- editor ---------------------------------------------------------------------
 
+// Edits survive rotation and a light/dark switch, which rebuild the screen.
+private val DaysSaver = listSaver<Set<DayOfWeek>, Int>(
+    save = { days -> days.map { it.value } },
+    restore = { values -> values.map { DayOfWeek.of(it) }.toSet() },
+)
+private val TargetsSaver = listSaver<Set<String>, String>(save = { it.toList() }, restore = { it.toSet() })
+
 @Composable
 fun ScheduleEditScreen(controller: LightsController, scheduleId: String?, onBack: () -> Unit) {
     val lights by controller.lights.collectAsStateWithLifecycle()
@@ -246,10 +318,11 @@ fun ScheduleEditScreen(controller: LightsController, scheduleId: String?, onBack
         schedules.firstOrNull { it.id == scheduleId } ?: Schedule(targets = lights.map { it.address })
     }
     val isNew = schedules.none { it.id == original.id }
-    var turnOn by remember { mutableStateOf(original.turnOn) }
-    var days by remember { mutableStateOf(original.days) }
-    var targets by remember { mutableStateOf(original.targets.toSet()) }
+    var turnOn by rememberSaveable { mutableStateOf(original.turnOn) }
+    var days by rememberSaveable(stateSaver = DaysSaver) { mutableStateOf(original.days) }
+    var targets by rememberSaveable(stateSaver = TargetsSaver) { mutableStateOf(original.targets.toSet()) }
     var deleting by remember { mutableStateOf(false) }
+    var leaving by remember { mutableStateOf(false) }
     val time = rememberTimePickerState(
         initialHour = original.hour,
         initialMinute = original.minute,
@@ -266,25 +339,32 @@ fun ScheduleEditScreen(controller: LightsController, scheduleId: String?, onBack
     )
     val withDraft = if (isNew) schedules + draft else schedules.map { if (it.id == draft.id) draft else it }
     val canSave = days.isNotEmpty() && targets.isNotEmpty()
+    val changed = targets != original.targets.toSet() || draft.copy(targets = original.targets) != original
+    val save = {
+        controller.saveSchedule(draft)
+        onBack()
+    }
+    // Going back used to drop edits without a word, which looked like the light
+    // had ignored the schedule.
+    val leave = { if (changed) leaving = true else onBack() }
+    BackHandler(enabled = changed) { leaving = true }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(if (isNew) "New schedule" else "Edit schedule") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back without saving") }
+                    IconButton(onClick = leave) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                 },
                 actions = {
                     if (!isNew) {
                         IconButton(onClick = { deleting = true }) { Icon(Icons.Default.Delete, "Delete schedule") }
                     }
-                    IconButton(
+                    Button(
                         enabled = canSave,
-                        onClick = {
-                            controller.saveSchedule(draft)
-                            onBack()
-                        },
-                    ) { Icon(Icons.Default.Check, "Save") }
+                        onClick = save,
+                        modifier = Modifier.padding(start = 4.dp, end = 12.dp),
+                    ) { Text("Save") }
                 },
             )
         },
@@ -349,6 +429,31 @@ fun ScheduleEditScreen(controller: LightsController, scheduleId: String?, onBack
             }
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    if (leaving) {
+        AlertDialog(
+            onDismissRequest = { leaving = false },
+            title = { Text("Save your changes?") },
+            text = {
+                Text(
+                    if (canSave) "This schedule has changes that aren't saved yet."
+                    else "This schedule needs at least one day and one light before it can be saved.",
+                )
+            },
+            confirmButton = {
+                TextButton(enabled = canSave, onClick = {
+                    leaving = false
+                    save()
+                }) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    leaving = false
+                    onBack()
+                }) { Text("Discard") }
+            },
+        )
     }
 
     if (deleting) {

@@ -19,6 +19,10 @@ data class LightState(
     val speed: Int = 50,
     /** Non-null while the light runs a built-in effect instead of a solid color. */
     val effectId: Int? = null,
+    /** The effect is frozen. Always false without an effect. */
+    val paused: Boolean = false,
+    /** False until we first send a color or effect: what the light shows is unknown until then. */
+    val modeKnown: Boolean = false,
     /** When the user last switched it on or off here (epoch ms), 0 if never. */
     val powerChangedAt: Long = 0L,
 )
@@ -64,24 +68,33 @@ class LightStore(context: Context) {
         put("brightness", s.brightness)
         put("speed", s.speed)
         put("effect", s.effectId ?: -1)
+        put("paused", s.paused)
+        put("modeKnown", s.modeKnown)
         put("powerAt", s.powerChangedAt)
         light.colorOrder?.let { put("colorOrder", it.name) }
     }
 
-    private fun fromJson(o: JSONObject) = SavedLight(
-        address = o.getString("address"),
-        name = o.getString("name"),
-        driverId = o.getString("driver"),
-        state = LightState(
-            power = o.optBoolean("power", true),
-            color = Rgb(o.optInt("r", 255), o.optInt("g", 255), o.optInt("b", 255)),
-            brightness = o.optInt("brightness", 100),
-            speed = o.optInt("speed", 50),
-            effectId = o.optInt("effect", -1).takeIf { it >= 0 },
-            powerChangedAt = o.optLong("powerAt", 0L),
-        ),
-        colorOrder = ColorOrder.entries.firstOrNull { it.name == o.optString("colorOrder") },
-    )
+    private fun fromJson(o: JSONObject): SavedLight {
+        val color = Rgb(o.optInt("r", 255), o.optInt("g", 255), o.optInt("b", 255))
+        val effectId = o.optInt("effect", -1).takeIf { it >= 0 }
+        return SavedLight(
+            address = o.getString("address"),
+            name = o.getString("name"),
+            driverId = o.getString("driver"),
+            state = LightState(
+                power = o.optBoolean("power", true),
+                color = color,
+                brightness = o.optInt("brightness", 100),
+                speed = o.optInt("speed", 50),
+                effectId = effectId,
+                paused = effectId != null && o.optBoolean("paused", false),
+                // Lights saved before we kept this: anything but the defaults was set by us.
+                modeKnown = o.optBoolean("modeKnown", effectId != null || color != Rgb.WHITE),
+                powerChangedAt = o.optLong("powerAt", 0L),
+            ),
+            colorOrder = ColorOrder.entries.firstOrNull { it.name == o.optString("colorOrder") },
+        )
+    }
 
     private companion object {
         const val KEY = "lights"

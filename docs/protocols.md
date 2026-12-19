@@ -57,6 +57,7 @@ it writes a query and then reads `FFF3`.
 | Mic rhythm style | `7E 07 03 MM 04 FF FF 00 EF` | BPD:4057. MM = `80`–`87` |
 | Clock sync | `7E 06 83 HH MM SS DW 00 EF` | BPD:4534. **DW: Sun=0 … Sat=6** |
 | Timer | `7E 07 82 HH MM 00 TT WK EF` | BPD:4484. TT `00` = ON slot, `01` = OFF slot. **Verified** 2026-12-06: an every-day ON timer written by our app fired on MELK-OA0000C with the phone's Bluetooth off. Single-day masks not yet tested |
+| Pause / run effect | `7E 07 80 01/00 FF FF FF 00 EF` | `01` pauses, `00` runs on. **Verified** from our app on MELK-OA10 and MELK-OA0000C, 2026-12-19. The app's command list has `STOP_PLAY` = `0x80` but nothing sends it, so we guessed the rest from the mic on/off frame. |
 | Read timers | `7E 07 82 FF FF FF 00/01 00 EF`, then read `FFF3` | BPD:1627. Reply: [3] hour, [4] minute, [6] slot, [7] mask |
 | Wire (color) order | `7E 07 81 a b c FF 00 EF` | BPD `lineOrder`, command SEQ. Each of a b c is R=1, G=2, B=3 (`ExtKt.lineSequence`), so RBG = `01 03 02`. The light stores it and each frame sets it outright. **Verified** on MELK-OA10, 2026-12-17: the colors changed as predicted. See below |
 
@@ -233,7 +234,7 @@ this is **read from code, not yet tested on the light** unless marked verified.
 | Brightness | `7B FF 01 LL BB 00 FF FF BF` | NCB:1144. BB = 1–100, LL = BB×32/100 |
 | Speed | `7B FF 02 SS FF 00 FF FF BF` | NCB:984. SS = 0–100. Byte 6 is `01` for music mode |
 | Effect | `7B FF 03 NN FF FF FF FF BF` | NCB:1465. NN = `01`–`D2`, or `FF` = auto-cycle. **Verified** with `39` (curtain) on LEDDMX-010166, 2026-12-06 |
-| Pause / run effect | `7B FF 06 00/01 FF FF FF FF BF` | NCB:1515 |
+| Pause / run effect | `7B FF 06 01/00 FF FF FF FF BF` | NCB:1515. `01` pauses, `00` runs. **Verified** on LEDDMX-03-BFA8, 2026-12-19, although LED LAMP shows its button only for -00, -01 and -04. Untested on -01 |
 | Per-channel level | `7B FF 08 CH LL VV FF FF BF` | NCB:2081. CH 1=R, 2=G, 3=B. VV = 0–100 |
 | Chip settings | `7B FF 05 04 PH PL SO FF BF` | NCB:1489. Pixel count `PH PL` big-endian, 1–1024 (app default 200). Color order `SO`: 01 RGB, 02 RBG, 03 GRB (default), 04 GBR, 05 BRG, 06 BGR, 07–0C the same with W |
 | DIY segment color | `7B FF 07 RR GG BB 01 II BF` | NCB:807. II = segment `01`–`19` (25 segments) |

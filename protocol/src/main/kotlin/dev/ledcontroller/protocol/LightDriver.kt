@@ -71,6 +71,15 @@ interface LightDriver {
 
     fun effect(effectId: Int): ByteArray
 
+    /** Freezes the running effect, or lets it run on. Null when we know no command for it. */
+    fun pause(paused: Boolean): ByteArray? = null
+
+    /**
+     * True once [pause] was seen working on a light of this family. Until then
+     * only the debug console offers it.
+     */
+    val pauseConfirmed: Boolean get() = false
+
     /**
      * Tells the light how its strip is wired. The light remembers it, so this
      * only needs sending once. Null when we can't set it for this light.

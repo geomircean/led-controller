@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -154,7 +155,7 @@ fun DebugScreen(controller: LightsController, onBack: () -> Unit) {
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             )
             val driver = light?.driver
-            if (driver != null) {
+            if (light != null && driver != null) {
                 Row(
                     Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -162,6 +163,13 @@ fun DebugScreen(controller: LightsController, onBack: () -> Unit) {
                     OutlinedButton(onClick = { text = Hex.format(driver.power(true)) }) { Text("On") }
                     OutlinedButton(onClick = { text = Hex.format(driver.power(false)) }) { Text("Off") }
                     OutlinedButton(onClick = { text = Hex.format(driver.color(Rgb(255, 0, 0))) }) { Text("Red") }
+                    // These go out right away: freezing an effect is all about timing.
+                    driver.pause(true)?.let { frame ->
+                        Button(onClick = { controller.sendRaw(light.address, frame) }) { Text("Pause") }
+                    }
+                    driver.pause(false)?.let { frame ->
+                        Button(onClick = { controller.sendRaw(light.address, frame) }) { Text("Resume") }
+                    }
                     PRESETS[driver.id].orEmpty().forEach { (label, frames) ->
                         OutlinedButton(onClick = { text = frames; error = null }) { Text(label) }
                     }
